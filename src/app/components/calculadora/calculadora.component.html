@@ -56,9 +56,9 @@
 		}
 
 		<h2 class="text-xl mt-4 m-0">Bonificações</h2>
-		<div formArrayName="points" class="flex flex-col">
+		<div formArrayName="points" class="flex flex-col items-start">
 			@for (option of points; track option; let i = $index) {
-				<label>
+				<label class="cursor-pointer">
 					<input tuiCheckbox size="s" type="checkbox" [formControlName]="i"/>
 					{{ option }}
 				</label>
