@@ -19,6 +19,8 @@ export class State {
 	notas: INotas = { p1: 0, p2: 0, p3: 0, p4: 0 };
 	atribuido: boolean = false;
 
+	get mediaMinimaAprovacao() { return this.media - 0.05; }
+
 	resetarEstado() {
 		this.aprovado = false;
 		this.atribuido = false;
@@ -68,6 +70,20 @@ export class State {
 		if (b4) [n.p3, n.p4] = this.distribuirMedia(n.p3, n.p4); // Um ponto na média da N2
 
 		this.calcularMedias();
+	}
+
+	calcularBonusParaAprovacao() {
+		const mediaMax = this.af.mediaMax;
+		if (mediaMax === null || mediaMax >= this.mediaMinimaAprovacao) return null;
+
+		const falta = (this.mediaMinimaAprovacao - mediaMax) * 5;
+		const { p1, p2, p3 } = this.notas;
+		for (const [prova, nota, peso] of [[3, p3, 1.5], [1, p1, 1], [2, p2, 1]]) {
+			const pontos = Math.ceil((falta / peso) * 100 - 1e-9) / 100;
+			if (nota + pontos <= 10) return { prova, pontos };
+		}
+
+		return null;
 	}
 
 	calcularMediaSimulada(isQuartaProvaSelected: boolean) {

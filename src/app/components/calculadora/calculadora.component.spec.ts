@@ -145,6 +145,33 @@ describe('CalculadoraComponent', () => {
 		})
 
 		describe('calcularMediaSimulada', () => {
+			it('should require 10 on the fourth exam when the final average rounds up to 7', () => {
+				component.notaForm.patchValue({ primeiraNota: 5, segundaNota: 5, terceiraNota: 6.5 });
+				component.calcularNota();
+
+				expect(component.result).toEqual({ titulo: 'Você precisa de 10 na Quarta prova' });
+				expect(component.getState(component.state.aprovado)).toBeNull();
+			});
+
+			it.each([
+				{ primeiraNota: 5, segundaNota: 5, terceiraNota: 6.49, bonus: '0,01 na prova 3' },
+				{ primeiraNota: 5, segundaNota: 5, terceiraNota: 6, bonus: '0,5 na prova 3' },
+				{ primeiraNota: 2, segundaNota: 2, terceiraNota: 9.8, bonus: '1,05 na prova 1' },
+				{ primeiraNota: 3.7, segundaNota: 1, terceiraNota: 5, bonus: '7,55 na prova 2' },
+				{ primeiraNota: 0, segundaNota: 0, terceiraNota: 0, bonus: null },
+			])('should suggest the smallest feasible bonus for $primeiraNota, $segundaNota, $terceiraNota', ({ bonus, ...notas }) => {
+				component.notaForm.patchValue(notas);
+				component.calcularNota();
+				const detalhes = component.result?.detalhe?.join(' ') ?? '';
+
+				if (bonus) {
+					expect(detalhes).toContain(`bônus de pelo menos ${bonus}`);
+					expect(detalhes).toContain('Sem esse bônus, ao tirar 10');
+				} else {
+					expect(detalhes).not.toContain('bônus');
+				}
+			});
+
 			it('should call calcularMediaSimulada when nota > 10', () => {
 				jest.spyOn(component, 'isQuartaProvaSelected', 'get').mockReturnValue(true);
 
@@ -163,6 +190,7 @@ describe('CalculadoraComponent', () => {
 				expect(component.state.af.mediaMax).toBeCloseTo((aux + 30) / 5);
 				expect(component.state.af.mediaMin).toBeCloseTo(aux / 5);
 				expect(component.state.af.precisa).toBeCloseTo((15 - aux) / 3);
+				expect(component.result?.detalhe?.join(' ')).not.toContain('bônus');
 			});
 		});
 

@@ -125,10 +125,12 @@ export class CalculadoraComponent implements OnInit {
 		if (s.aprovado) return { titulo: `Parabéns, você não precisa de mais pontos por ter média suficiente!` };
 		if (s.nota! <= 10) return { titulo: `Você precisa de ${s.nota} na ${this.provaLabel}` };
 
+		const bonus = this.isQuartaProvaSelected ? s.calcularBonusParaAprovacao() : null;
 		return {
-			titulo: `Você já está de AF. Análises da ${this.provaLabel}:`,
+			titulo: bonus ? 'Com as notas atuais, você vai para a AF.' : `Você já está de AF. Análises da ${this.provaLabel}:`,
 			detalhe: [
-				`Ao tirar 10, precisará de ${s.af.max} na AF.`,
+				...(bonus ? [`Para passar direto, tire 10 na quarta prova e consiga com o professor um bônus de pelo menos ${bonus.pontos.toLocaleString('pt-BR')} na prova ${bonus.prova}.`] : []),
+				bonus ? `Sem esse bônus, ao tirar 10, precisará de ${s.af.max} na AF.` : `Ao tirar 10, precisará de ${s.af.max} na AF.`,
 
 				s.af.isMin
 					? `Ao zerar, precisará de ${s.af.min} na AF.`
@@ -162,7 +164,7 @@ export class CalculadoraComponent implements OnInit {
 		if (this.isAFSelected) {
 			s.nota = s.mediaFinal ?? 0;
 
-			if (s.nota < s.media-0.05) {
+			if (s.nota < s.mediaMinimaAprovacao) {
 				s.af.precisa = 10 - s.nota;
 			} else {
 				s.aprovado = true;
@@ -175,11 +177,14 @@ export class CalculadoraComponent implements OnInit {
 		s.nota = (this.isQuartaProvaSelected) ? (2*precisaN2 - s.notas.p3 - s.notas.p4) : (precisaN2 - s.mediaN2!);
 
 		if (s.nota < 0.05) {
-			if (s.mediaFinal! >= s.media-0.05) s.aprovado = true;
+			if (s.mediaFinal! >= s.mediaMinimaAprovacao) s.aprovado = true;
 			this.result = this.resultado();
 			return;
 
-		} else if (s.nota > 10) s.calcularMediaSimulada(this.isQuartaProvaSelected);
+		} else if (s.nota > 10) {
+			s.calcularMediaSimulada(this.isQuartaProvaSelected);
+			if (this.isQuartaProvaSelected && s.af.mediaMax! >= s.mediaMinimaAprovacao) s.nota = 10;
+		}
 
 		s.mediaN2 = null;
 		s.mediaFinal = null;
