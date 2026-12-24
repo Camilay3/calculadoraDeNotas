@@ -9,6 +9,8 @@ export interface MediaOption {
 	media: number;
 }
 
+export type RegraNotas = 'Média das duas notas' | 'Repetir a maior nota';
+
 export interface IAF {
 	max: number | null,
 	min: number | null,

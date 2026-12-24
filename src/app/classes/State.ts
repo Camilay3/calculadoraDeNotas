@@ -1,7 +1,8 @@
-import { IAF, INotas } from "../interfaces/interfaces";
+import { IAF, INotas, RegraNotas } from "../interfaces/interfaces";
 
 export class State {
 	media: number = 7;
+	regraNotas: RegraNotas = 'Média das duas notas';
 	nota: number | null = null;
 	mediaN1: number = 0;
 	mediaN2: number | null = null;
@@ -17,9 +18,12 @@ export class State {
 		isMin: false,
 	};
 	notas: INotas = { p1: 0, p2: 0, p3: 0, p4: 0 };
+	private notasInformadas: INotas = { ...this.notas };
+	private pontos: boolean[] = [];
 	atribuido: boolean = false;
 
 	get mediaMinimaAprovacao() { return this.media - 0.05; }
+	get repeteMaiorNota() { return this.regraNotas === 'Repetir a maior nota'; }
 
 	resetarEstado() {
 		this.aprovado = false;
@@ -34,6 +38,7 @@ export class State {
 		this.notas.p2 = notes[1] ?? 0;
 		this.notas.p3 = notes[2] ?? 0;
 		this.notas.p4 = notes[3] ?? 0;
+		this.notasInformadas = { ...this.notas };
 		this.atribuido = true;
 	}
 
@@ -41,7 +46,11 @@ export class State {
 		const n = this.notas;
 		this.mediaN1 = (n.p1 + n.p2) / 2;
 		this.mediaN2 = (n.p3 + n.p4) / 2;
-		this.mediaFinal = (2 * this.mediaN1 + 3 * this.mediaN2) / 5;
+		this.mediaFinal = this.calcularMediaFinal(this.mediaN1, this.mediaN2);
+	}
+
+	private calcularMediaFinal(n1: number, n2: number) {
+		return (2 * n1 + 3 * n2) / 5;
 	}
 
 	distribuirMedia(n1: number, n2: number): [number, number] {
@@ -58,23 +67,71 @@ export class State {
 	ponto = (x: number, qnt: number = 1): number => Math.min(x + qnt, 10);
 	aplicarMenor = (a: number, b: number): [number, number] => (a > b) ? [a, this.ponto(b)] : [this.ponto(a), b];
 
+	private ajustarNotasDaEtapa(a: number, b: number, pontoNaMenor: boolean, pontoNaMedia: boolean): [number, number] {
+		if (pontoNaMenor) [a, b] = this.aplicarMenor(a, b);
+		if (pontoNaMedia) [a, b] = this.distribuirMedia(a, b);
+		if (this.repeteMaiorNota) {
+			const maior = Math.max(a, b);
+			return [maior, maior];
+		}
+		return [a, b];
+	}
+
 	aplicarPontos(points: boolean[]) {
-		const [b1, b2, b3, b4] = points;
-		const n = this.notas;
-
+		this.pontos = [...points];
 		/* Pontuações */
-		if (b1) [n.p1, n.p2] = this.aplicarMenor(n.p1, n.p2); // Um ponto na menor nota da N1
-		if (b3) [n.p1, n.p2] = this.distribuirMedia(n.p1, n.p2); // Um ponto na média da N1
-
-		if (b2) [n.p3, n.p4] = this.aplicarMenor(n.p3, n.p4); // Um ponto na menor nota da N2
-		if (b4) [n.p3, n.p4] = this.distribuirMedia(n.p3, n.p4); // Um ponto na média da N2
-
+		const [
+			b1, // Um ponto na menor nota da N1
+			b2, // Um ponto na menor nota da N2
+			b3, // Um ponto na média da N1
+			b4, // Um ponto na média da N2
+		] = points;
+		const n = this.notas;
+		[n.p1, n.p2] = this.ajustarNotasDaEtapa(n.p1, n.p2, b1, b3);
+		[n.p3, n.p4] = this.ajustarNotasDaEtapa(n.p3, n.p4, b2, b4);
 		this.calcularMedias();
+	}
+
+	private projetarMediaFinal({ p1, p2, p3, p4 }: INotas) {
+		const [b1, b2, b3, b4] = this.pontos;
+		const n1 = this.ajustarNotasDaEtapa(p1, p2, b1, b3);
+		const n2 = this.ajustarNotasDaEtapa(p3, p4, b2, b4);
+		return this.calcularMediaFinal((n1[0] + n1[1]) / 2, (n2[0] + n2[1]) / 2);
+	}
+
+	private menorValor(limite: number, atingeMeta: (valor: number) => boolean) {
+		let inicio = 0;
+		let fim = limite + 1;
+		while (inicio < fim) {
+			const meio = Math.floor((inicio + fim) / 2);
+			if (atingeMeta(meio)) fim = meio;
+			else inicio = meio + 1;
+		}
+		return inicio <= limite ? inicio : null;
+	}
+
+	calcularQuartaProvaComRepeticao(meta: number) {
+		const decimos = this.menorValor(100, valor =>
+			this.projetarMediaFinal({ ...this.notasInformadas, p4: valor / 10 }) >= meta - 1e-9);
+		return decimos === null ? null : decimos / 10;
 	}
 
 	calcularBonusParaAprovacao() {
 		const mediaMax = this.af.mediaMax;
 		if (mediaMax === null || mediaMax >= this.mediaMinimaAprovacao) return null;
+		if (this.repeteMaiorNota) {
+			const notas = { ...this.notasInformadas, p4: 10 };
+			let bonus: { prova: number; pontos: number } | null = null;
+			for (const [campo, prova] of [['p3', 3], ['p1', 1], ['p2', 2]] as const) {
+				const limite = Math.floor((10 - notas[campo]) * 100 + 1e-9);
+				const centesimos = this.menorValor(limite, valor =>
+					this.projetarMediaFinal({ ...notas, [campo]: notas[campo] + valor / 100 }) >= this.mediaMinimaAprovacao - 1e-9);
+				if (centesimos === null) continue;
+				const pontos = centesimos / 100;
+				if (!bonus || pontos < bonus.pontos) bonus = { prova, pontos };
+			}
+			return bonus;
+		}
 
 		const falta = (this.mediaMinimaAprovacao - mediaMax) * 5;
 		const { p1, p2, p3 } = this.notas;
@@ -87,22 +144,24 @@ export class State {
 	}
 
 	calcularMediaSimulada(isQuartaProvaSelected: boolean) {
-		let aux = this.mediaN1 * 2;
-		this.af.mediaMax = isQuartaProvaSelected
-			? (aux + (((this.notas.p3 + 10) / 2) * 3)) / 5
-			: (aux + 30) / 5;
+		const aux = this.mediaN1 * 2;
+		const projetarQuarta = isQuartaProvaSelected && this.repeteMaiorNota;
+		const mediaProjetada = (nota: number) => {
+			if (projetarQuarta) return this.projetarMediaFinal({ ...this.notasInformadas, p4: nota });
+			const n2 = isQuartaProvaSelected ? (this.notas.p3 + nota) / 2 : nota;
+			return this.calcularMediaFinal(this.mediaN1, n2);
+		};
 
+		this.af.mediaMax = mediaProjetada(10);
 		this.af.isMax = this.af.mediaMax >= 3;
 		if (this.af.isMax) this.af.max = 10 - this.af.mediaMax;
 
-		this.af.mediaMin = isQuartaProvaSelected
-			? (aux + ((this.notas.p3 / 2) * 3)) / 5
-			: aux / 5;
-
+		this.af.mediaMin = mediaProjetada(0);
 		this.af.isMin = this.af.mediaMin >= 3;
 		if (this.af.isMin) {
 			this.af.min = 10 - this.af.mediaMin;
-
+		} else if (projetarQuarta) {
+			this.af.precisa = this.calcularQuartaProvaComRepeticao(3);
 		} else {
 			this.af.precisa = isQuartaProvaSelected
 				? (((15 - aux) / 3) * 2) - this.notas.p3

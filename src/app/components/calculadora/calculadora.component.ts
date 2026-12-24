@@ -5,7 +5,7 @@ import { TuiButton, TuiLabel, TuiTextfield, TuiTitle, TuiError, TuiHint, TuiIcon
 import { TuiCheckbox, TuiInputNumber, TuiRadio, TuiRadioList, TuiTooltip } from '@taiga-ui/kit';
 import { TuiForm, TuiHeader } from '@taiga-ui/layout';
 import { startWith } from 'rxjs';
-import { Choice, MediaOption, IResultado } from '../../interfaces/interfaces';
+import { Choice, MediaOption, IResultado, RegraNotas } from '../../interfaces/interfaces';
 import { State } from '../../classes/State';
 
 @Component({
@@ -20,6 +20,8 @@ export class CalculadoraComponent implements OnInit {
 	state: State = new State();
 	provaLabel: string = 'Quarta prova';
 	result: IResultado | null = null;
+	private lastSnapshotStr: string | null = null;
+	readonly regrasNotas: RegraNotas[] = ['Média das duas notas', 'Repetir a maior nota'];
 
 	readonly choices: Choice[] = [
 		{
@@ -50,6 +52,7 @@ export class CalculadoraComponent implements OnInit {
 	];
 
 	readonly notaForm = new FormGroup({
+		regraNotas: new FormControl<RegraNotas>(this.regrasNotas[0], { nonNullable: true }),
 		primeiraNota: new FormControl<number | null>(null, [Validators.required, Validators.min(0), Validators.max(10)]),
 		segundaNota: new FormControl<number | null>(null, [Validators.required, Validators.min(0), Validators.max(10)]),
 		terceiraNota: new FormControl<number | null>(null),
@@ -71,6 +74,9 @@ export class CalculadoraComponent implements OnInit {
 	}
 
 	get pointsArray() { return this.notaForm.controls.points as FormArray<FormControl<boolean>>; }
+	get needsRecalculate() {
+		return !!this.result && this.lastSnapshotStr !== null && this.lastSnapshotStr !== JSON.stringify(this.notaForm.getRawValue());
+	}
 	get isQuartaProvaSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'Quarta prova'; }
 	get isAFSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'AF'; }
 
@@ -148,16 +154,19 @@ export class CalculadoraComponent implements OnInit {
 	}
 
 	calcularNota() {
+		this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 		const s = this.state;
+		s.regraNotas = this.notaForm.controls.regraNotas.value;
 		s.media = this.notaForm.value.mediaEsperada?.media ?? 7;
 		s.resetarEstado();
 
 		const notaForm = this.notaForm.value;
+		const ignorarQuartaNota = s.repeteMaiorNota && !this.isAFSelected;
 		this.state.atribuirNotas([
 			notaForm.primeiraNota as number,
 			notaForm.segundaNota as number,
 			notaForm.terceiraNota as number,
-			notaForm.quartaNota as number,
+			ignorarQuartaNota ? 0 : notaForm.quartaNota as number,
 		]);
 		(this.state.atribuido) ? this.state.aplicarPontos(this.pointsArray.value) : console.error('Erro ao tentar aplicar pontos sem haver notas cadastradas');
 
@@ -174,10 +183,16 @@ export class CalculadoraComponent implements OnInit {
 		}
 
 		const precisaN2 = ((s.media * 5) - 2 * s.mediaN1) / 3;
-		s.nota = (this.isQuartaProvaSelected) ? (2*precisaN2 - s.notas.p3 - s.notas.p4) : (precisaN2 - s.mediaN2!);
+		if (s.repeteMaiorNota) {
+			s.nota = this.isQuartaProvaSelected
+				? s.calcularQuartaProvaComRepeticao(s.mediaMinimaAprovacao) ?? 11
+				: precisaN2;
+		} else {
+			s.nota = this.isQuartaProvaSelected ? (2 * precisaN2 - s.notas.p3 - s.notas.p4) : (precisaN2 - s.mediaN2!);
+		}
 
 		if (s.nota < 0.05) {
-			if (s.mediaFinal! >= s.mediaMinimaAprovacao) s.aprovado = true;
+			if (s.repeteMaiorNota || s.mediaFinal! >= s.mediaMinimaAprovacao) s.aprovado = true;
 			this.result = this.resultado();
 			return;
 
