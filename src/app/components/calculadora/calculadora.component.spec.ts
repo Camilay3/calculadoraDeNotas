@@ -305,6 +305,57 @@ describe('CalculadoraComponent', () => {
 		});
 	});
 
+	describe('Nota única', () => {
+		it('troca Quarta prova por N2 e mantém a média escolhida', () => {
+			const { regraNotas, notaEsperada, mediaEsperada } = component.notaForm.controls;
+			mediaEsperada.setValue(component.medias[1]);
+			regraNotas.setValue('Uma nota por etapa');
+			fixture.detectChanges();
+
+			const modos: HTMLElement = fixture.nativeElement.querySelector('[formcontrolname="notaEsperada"]');
+			expect(modos.textContent).not.toContain('Quarta prova');
+			expect(notaEsperada.value?.name).toBe('N2');
+			expect(mediaEsperada.value).toBe(component.medias[1]);
+			expect(fixture.nativeElement.querySelector('#segundaNota')).toBeNull();
+			expect(fixture.nativeElement.querySelector('#terceiraNota')).toBeNull();
+		});
+
+		it.each([
+			{ regra: 'Uma nota por etapa' as const, n1: 10 },
+			{ regra: 'Uma nota só na N2' as const, n1: 7.5 },
+		])('calcula a AF com $regra e aplica os bônus até o teto da nota', ({ regra, n1 }) => {
+			component.notaForm.patchValue({ regraNotas: regra, notaEsperada: component.choices[2] });
+			component.notaForm.patchValue({ primeiraNota: 9, segundaNota: 6, terceiraNota: 7, quartaNota: 0 });
+			component.pointsArray.setValue([regra === 'Uma nota por etapa', true, regra === 'Uma nota por etapa', true]);
+			fixture.detectChanges();
+			component.calcularNota();
+
+			expect(component.notaForm.valid).toBe(true);
+			expect(fixture.nativeElement.querySelector('#quartaNota')).toBeNull();
+			expect(fixture.nativeElement.querySelector('form').textContent).toContain('Um ponto na nota da N2');
+			expect(component.state.mediaN1).toBe(n1);
+			expect(component.state.mediaN2).toBe(9);
+		});
+
+		it('prevê a nota da N2 com os dois bônus', () => {
+			component.notaForm.patchValue({ regraNotas: 'Uma nota por etapa', primeiraNota: 8 });
+			component.pointsArray.setValue([false, true, false, true]);
+			component.calcularNota();
+
+			expect(component.result?.titulo).toBe('Você precisa de 4.3 na N2');
+		});
+
+		it('simula a AF quando os bônus na N2 ainda não permitem passar direto', () => {
+			component.notaForm.patchValue({ regraNotas: 'Uma nota por etapa', primeiraNota: 1 });
+			component.pointsArray.setValue([false, true, false, true]);
+			component.calcularNota();
+
+			expect(component.state.af.mediaMin).toBe(1.6);
+			expect(component.state.af.mediaMax).toBe(6.4);
+			expect(component.state.af.precisa).toBe(2.4);
+		});
+	});
+
 	describe('aplicarPontos', () => {
 		it('should have points', () => {
 			component.state.aplicarPontos(component.pointsArray.value);
