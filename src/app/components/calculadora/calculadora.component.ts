@@ -1,5 +1,6 @@
-import { Component, ElementRef, OnInit, ViewChild } from '@angular/core';
+import { Component, DestroyRef, ElementRef, inject, OnInit, ViewChild } from '@angular/core';
 import { ReactiveFormsModule, FormControl, FormGroup, Validators, FormsModule, FormArray, } from '@angular/forms';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 import { TuiButton, TuiLabel, TuiTextfield, TuiTitle, TuiError, TuiHint, TuiIcon } from '@taiga-ui/core';
 import { TuiCheckbox, TuiInputNumber, TuiRadio, TuiRadioList, TuiTooltip } from '@taiga-ui/kit';
@@ -17,11 +18,15 @@ import { State } from '../../classes/State';
 	templateUrl: './calculadora.component.html',
 })
 export class CalculadoraComponent implements OnInit {
+	private readonly destroyRef = inject(DestroyRef);
 	state: State = new State();
+	private lastSnapshotStr: string | null = null;
+	get needsRecalculate(): boolean {
+		return !!this.result && this.lastSnapshotStr !== JSON.stringify(this.notaForm.getRawValue());
+	}
 	provaLabel: string = 'Quarta prova';
 	calculoAplicado = this.provaLabel;
 	result: IResultado | null = null;
-	private lastSnapshotStr: string | null = null;
 	readonly descricoesRegrasNotas = new Map<RegraNotas, string>([
 		['Média das duas notas', 'Cálculo padrão'],
 		['Repetir a maior nota', 'A maior nota de cada etapa fica na média.'],
@@ -74,12 +79,12 @@ export class CalculadoraComponent implements OnInit {
 
 	ngOnInit() {
 		this.notaForm.controls.notaEsperada.valueChanges
-			.pipe(startWith(this.notaForm.controls.notaEsperada.value))
+			.pipe(startWith(this.notaForm.controls.notaEsperada.value), takeUntilDestroyed(this.destroyRef))
 			.subscribe(v => {
 				this.provaLabel = v?.name ?? 'Quarta prova';
 				this.updateValidators();
 			});
-		this.notaForm.controls.regraNotas.valueChanges.subscribe(() => {
+		this.notaForm.controls.regraNotas.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
 			if (this.notaUnicaN2 && this.isQuartaProvaSelected) {
 				const media = this.notaForm.controls.mediaEsperada;
 				const mediaEscolhida = media.value;
@@ -91,10 +96,7 @@ export class CalculadoraComponent implements OnInit {
 		});
 	}
 
-	get pointsArray() { return this.notaForm.controls.points as FormArray<FormControl<boolean>>; }
-	get needsRecalculate() {
-		return !!this.result && this.lastSnapshotStr !== null && this.lastSnapshotStr !== JSON.stringify(this.notaForm.getRawValue());
-	}
+	get pointsArray(): FormArray<FormControl<boolean | null>> { return this.notaForm.controls.points; }
 	get isQuartaProvaSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'Quarta prova'; }
 	get isAFSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'AF'; }
 	get notaUnicaN1() { return notasPorEtapa[this.notaForm.controls.regraNotas.value].n1 === 1; }
@@ -130,11 +132,10 @@ export class CalculadoraComponent implements OnInit {
 	}
 
 	arredondarNota(n: number | null): number | null { return (n == null) ? null : Math.round((n + Number.EPSILON) * 10) / 10; }
-	arredondarCampos(obj: any, chaves: string[]) {
-		chaves.forEach(key => {
-			const valor = obj[key];
-			if (typeof valor === 'number' || valor === null) obj[key] = this.arredondarNota(valor);
-		});
+	arredondarCampos<T extends object, K extends keyof T>(obj: T & Record<K, number | null>, chaves: readonly K[]): void {
+		for (const key of chaves) {
+			obj[key] = this.arredondarNota(obj[key]) as (T & Record<K, number | null>)[K];
+		}
 	}
 
 	@ViewChild('resultadoSection') resultadoSection?: ElementRef;
@@ -181,7 +182,6 @@ export class CalculadoraComponent implements OnInit {
 	}
 
 	calcularNota() {
-		this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 		this.calculoAplicado = this.provaLabel;
 		const s = this.state;
 		s.regraNotas = this.notaForm.controls.regraNotas.value;
@@ -190,13 +190,13 @@ export class CalculadoraComponent implements OnInit {
 
 		const notaForm = this.notaForm.value;
 		const ignorarQuartaNota = s.repeteMaiorNota && !this.isAFSelected;
-		this.state.atribuirNotas([
-			notaForm.primeiraNota as number,
-			notaForm.segundaNota as number,
-			notaForm.terceiraNota as number,
-			ignorarQuartaNota ? 0 : notaForm.quartaNota as number,
+		s.atribuirNotas([
+			notaForm.primeiraNota ?? null,
+			notaForm.segundaNota ?? null,
+			notaForm.terceiraNota ?? null,
+			ignorarQuartaNota ? 0 : notaForm.quartaNota ?? null,
 		]);
-		(this.state.atribuido) ? this.state.aplicarPontos(this.pointsArray.value) : console.error('Erro ao tentar aplicar pontos sem haver notas cadastradas');
+		(s.atribuido) ? s.aplicarPontos(this.pointsArray.value) : console.error('Erro ao tentar aplicar pontos sem haver notas cadastradas');
 
 		if (this.isAFSelected) {
 			s.nota = s.mediaFinal ?? 0;
@@ -207,6 +207,7 @@ export class CalculadoraComponent implements OnInit {
 				s.aprovado = true;
 			}
 			this.result = this.resultado();
+			this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 			return;
 		}
 
@@ -218,22 +219,27 @@ export class CalculadoraComponent implements OnInit {
 				? s.calcularNotaProjetada('p4', s.mediaMinimaAprovacao) ?? 11
 				: precisaN2;
 		} else {
-			s.nota = this.isQuartaProvaSelected ? (2 * precisaN2 - s.notas.p3 - s.notas.p4) : (precisaN2 - s.mediaN2!);
+			const mediaN2Arredondada = this.arredondarNota(precisaN2)!;
+			s.nota = this.isQuartaProvaSelected
+				? 2 * mediaN2Arredondada - s.notas.p3 - s.notas.p4
+				: mediaN2Arredondada - s.mediaN2!;
 		}
 
 		if (s.nota < 0.05) {
 			if (this.notaUnicaN2 || s.repeteMaiorNota || s.mediaFinal! >= s.mediaMinimaAprovacao) s.aprovado = true;
 			this.result = this.resultado();
+			this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 			return;
 
 		} else if (s.nota > 10) {
 			s.calcularMediaSimulada(this.isQuartaProvaSelected);
-			if (this.isQuartaProvaSelected && s.af.mediaMax! >= s.mediaMinimaAprovacao) s.nota = 10;
+			if (this.arredondarNota(s.af.mediaMax)! >= s.media) s.nota = 10;
 		}
 
 		s.mediaN2 = null;
 		s.mediaFinal = null;
 		this.result = this.resultado();
+		this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 	}
 
 	getErroTratado(formControlName: string): string | null {
@@ -266,6 +272,7 @@ export class CalculadoraComponent implements OnInit {
 		else quarta.enable({ emitEvent: false });
 
 		if (atualizarMedia) {
+			if (!this.isAFSelected && this.isQuartaProvaSelected) quarta.reset();
 			this.state.nota = null;
 			media.setValue(this.isAFSelected ? null : this.medias[0], { emitEvent: false });
 		}

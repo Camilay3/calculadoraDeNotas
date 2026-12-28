@@ -34,7 +34,7 @@ export class State {
 		this.mediaFinal = null;
 	}
 
-	atribuirNotas(notes: number[]) {
+	atribuirNotas(notes: readonly (number | null)[]): void {
 		const { n1, n2 } = notasPorEtapa[this.regraNotas];
 		this.notas.p1 = notes[0] ?? 0;
 		this.notas.p2 = n1 === 1 ? 0 : notes[1] ?? 0;
@@ -81,15 +81,15 @@ export class State {
 		return [a, b];
 	}
 
-	aplicarPontos(points: boolean[]) {
-		this.pontos = [...points];
+	aplicarPontos(points: readonly (boolean | null)[]): void {
+		this.pontos = points.map(Boolean);
 		/* Pontuações */
 		const [
 			b1, // Um ponto na menor nota da N1
 			b2, // Um ponto na menor nota da N2
 			b3, // Um ponto na média da N1
 			b4, // Um ponto na média da N2
-		] = points;
+		] = this.pontos;
 		const n = this.notas;
 		const { n1, n2 } = notasPorEtapa[this.regraNotas];
 		[n.p1, n.p2] = this.ajustarNotasDaEtapa(n.p1, n.p2, n1, b1, b3);
@@ -149,30 +149,33 @@ export class State {
 		return null;
 	}
 
-	calcularMediaSimulada(isQuartaProvaSelected: boolean) {
-		const aux = this.mediaN1 * 2;
-		const prova = notasPorEtapa[this.regraNotas].n2 === 1 ? 'p3'
-			: isQuartaProvaSelected && this.repeteMaiorNota ? 'p4' : null;
-		const mediaProjetada = (nota: number) => {
-			if (prova) return this.projetarMediaFinal({ ...this.notasInformadas, [prova]: nota });
-			const n2 = isQuartaProvaSelected ? (this.notas.p3 + nota) / 2 : nota;
-			return this.calcularMediaFinal(this.mediaN1, n2);
-		};
+	calcularMediaSimulada(isQuartaProvaSelected: boolean): void {
+		const { n2 } = notasPorEtapa[this.regraNotas];
+		const prova = n2 === 1 ? 'p3' : isQuartaProvaSelected ? 'p4' : null;
 
-		this.af.mediaMax = mediaProjetada(10);
-		this.af.isMax = this.af.mediaMax >= 3;
-		if (this.af.isMax) this.af.max = 10 - this.af.mediaMax;
+		this.af.mediaMax = prova
+			? this.projetarMediaFinal({ ...this.notasInformadas, [prova]: 10 })
+			: this.calcularMediaFinal(this.mediaN1, 10);
+		const mediaMaxArredondada = Math.round((this.af.mediaMax + Number.EPSILON) * 10) / 10;
+		this.af.isMax = mediaMaxArredondada >= 3;
+		this.af.max = this.af.isMax ? 10 - mediaMaxArredondada : null;
 
-		this.af.mediaMin = mediaProjetada(0);
-		this.af.isMin = this.af.mediaMin >= 3;
-		if (this.af.isMin) {
-			this.af.min = 10 - this.af.mediaMin;
-		} else if (prova) {
+		this.af.mediaMin = prova && (n2 === 1 || this.repeteMaiorNota)
+			? this.projetarMediaFinal({ ...this.notasInformadas, [prova]: 0 })
+			: this.calcularMediaFinal(this.mediaN1, this.mediaN2 ?? 0);
+		const mediaMinArredondada = Math.round((this.af.mediaMin + Number.EPSILON) * 10) / 10;
+		this.af.isMin = mediaMinArredondada >= 3;
+		this.af.min = this.af.isMin ? 10 - mediaMinArredondada : null;
+		if (this.af.isMin) return;
+
+		if (prova && (n2 === 1 || this.repeteMaiorNota)) {
 			this.af.precisa = this.calcularNotaProjetada(prova, 3);
 		} else {
+			const precisaN2 = (15 - this.mediaN1 * 2) / 3;
+			const { p3, p4 } = this.notas;
 			this.af.precisa = isQuartaProvaSelected
-				? (((15 - aux) / 3) * 2) - this.notas.p3
-				: (15 - aux) / 3;
+				? precisaN2 * 2 - p3 - p4
+				: precisaN2 - (this.mediaN2 ?? 0);
 		}
 	}
 }
