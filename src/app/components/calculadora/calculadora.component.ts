@@ -6,7 +6,7 @@ import { TuiButton, TuiLabel, TuiTextfield, TuiTitle, TuiError, TuiHint, TuiIcon
 import { TuiCheckbox, TuiInputNumber, TuiRadio, TuiRadioList, TuiTooltip } from '@taiga-ui/kit';
 import { TuiForm, TuiHeader } from '@taiga-ui/layout';
 import { startWith } from 'rxjs';
-import { Choice, MediaOption, IResultado } from '../../interfaces/interfaces';
+import { Choice, MediaOption, IResultado, RegraNotas, notasPorEtapa } from '../../interfaces/interfaces';
 import { State } from '../../classes/State';
 
 @Component({
@@ -25,7 +25,15 @@ export class CalculadoraComponent implements OnInit {
 		return !!this.result && this.lastSnapshotStr !== JSON.stringify(this.notaForm.getRawValue());
 	}
 	provaLabel: string = 'Quarta prova';
+	calculoAplicado = this.provaLabel;
 	result: IResultado | null = null;
+	readonly descricoesRegrasNotas = new Map<RegraNotas, string>([
+		['Média das duas notas', 'Cálculo padrão'],
+		['Repetir a maior nota', 'A maior nota de cada etapa fica na média.'],
+		['Uma nota por etapa', 'A nota única de cada etapa vale como média da N1 e da N2.'],
+		['Uma nota só na N2', 'A N1 usa a média de duas notas. A N2 usa uma nota única.'],
+	]);
+	readonly regrasNotas = [...this.descricoesRegrasNotas.keys()];
 
 	readonly choices: Choice[] = [
 		{
@@ -41,6 +49,7 @@ export class CalculadoraComponent implements OnInit {
 			description: 'Calcula qual nota você precisará tirar na AF. Será necessário fornecer todas as notas',
 		},
 	];
+	readonly choicesNotaUnica = this.choices.slice(1);
 
 	readonly points: string[] = [
 		'Um ponto na menor nota da N1',
@@ -56,6 +65,7 @@ export class CalculadoraComponent implements OnInit {
 	];
 
 	readonly notaForm = new FormGroup({
+		regraNotas: new FormControl<RegraNotas>(this.regrasNotas[0], { nonNullable: true }),
 		primeiraNota: new FormControl<number | null>(null, [Validators.required, Validators.min(0), Validators.max(10)]),
 		segundaNota: new FormControl<number | null>(null, [Validators.required, Validators.min(0), Validators.max(10)]),
 		terceiraNota: new FormControl<number | null>(null),
@@ -74,11 +84,30 @@ export class CalculadoraComponent implements OnInit {
 				this.provaLabel = v?.name ?? 'Quarta prova';
 				this.updateValidators();
 			});
+		this.notaForm.controls.regraNotas.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+			if (this.notaUnicaN2 && this.isQuartaProvaSelected) {
+				const media = this.notaForm.controls.mediaEsperada;
+				const mediaEscolhida = media.value;
+				this.notaForm.controls.notaEsperada.setValue(this.choices[1]);
+				media.setValue(mediaEscolhida, { emitEvent: false });
+			} else {
+				this.updateValidators(false);
+			}
+		});
 	}
 
 	get pointsArray(): FormArray<FormControl<boolean | null>> { return this.notaForm.controls.points; }
 	get isQuartaProvaSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'Quarta prova'; }
 	get isAFSelected() { return this.notaForm.controls.notaEsperada.value?.name === 'AF'; }
+	get notaUnicaN1() { return notasPorEtapa[this.notaForm.controls.regraNotas.value].n1 === 1; }
+	get notaUnicaN2() { return notasPorEtapa[this.notaForm.controls.regraNotas.value].n2 === 1; }
+
+	rotuloBonificacao(indice: number, regra: RegraNotas) {
+		const { n1, n2 } = notasPorEtapa[regra];
+		if (indice === 0 && n1 === 1) return 'Um ponto na nota da N1';
+		if (indice === 1 && n2 === 1) return 'Um ponto na nota da N2';
+		return this.points[indice];
+	}
 
 	getClassColor(nota: number): string {
 		if (this.isAFSelected) this.state.media = 7;
@@ -130,10 +159,12 @@ export class CalculadoraComponent implements OnInit {
 		if (s.aprovado) return { titulo: `Parabéns, você não precisa de mais pontos por ter média suficiente!` };
 		if (s.nota! <= 10) return { titulo: `Você precisa de ${s.nota} na ${this.provaLabel}` };
 
+		const bonus = this.isQuartaProvaSelected ? s.calcularBonusParaAprovacao() : null;
 		return {
-			titulo: `Você já está de AF. Análises da ${this.provaLabel}:`,
+			titulo: bonus ? 'Com as notas atuais, você vai para a AF.' : `Você já está de AF. Análises da ${this.provaLabel}:`,
 			detalhe: [
-				`Ao tirar 10, precisará de ${s.af.max} na AF.`,
+				...(bonus ? [`Para passar direto, tire 10 na quarta prova e consiga com o professor um bônus de pelo menos ${bonus.pontos.toLocaleString('pt-BR')} na prova ${bonus.prova}.`] : []),
+				bonus ? `Sem esse bônus, ao tirar 10, precisará de ${s.af.max} na AF.` : `Ao tirar 10, precisará de ${s.af.max} na AF.`,
 
 				s.af.isMin
 					? `Ao zerar, precisará de ${s.af.min} na AF.`
@@ -151,23 +182,26 @@ export class CalculadoraComponent implements OnInit {
 	}
 
 	calcularNota() {
+		this.calculoAplicado = this.provaLabel;
 		const s = this.state;
+		s.regraNotas = this.notaForm.controls.regraNotas.value;
 		s.media = this.notaForm.value.mediaEsperada?.media ?? 7;
 		s.resetarEstado();
 
 		const notaForm = this.notaForm.value;
-		this.state.atribuirNotas([
-			notaForm.primeiraNota as number,
-			notaForm.segundaNota as number,
-			notaForm.terceiraNota as number,
-			notaForm.quartaNota as number,
+		const ignorarQuartaNota = s.repeteMaiorNota && !this.isAFSelected;
+		s.atribuirNotas([
+			notaForm.primeiraNota ?? null,
+			notaForm.segundaNota ?? null,
+			notaForm.terceiraNota ?? null,
+			ignorarQuartaNota ? 0 : notaForm.quartaNota ?? null,
 		]);
 		(s.atribuido) ? s.aplicarPontos(this.pointsArray.value) : console.error('Erro ao tentar aplicar pontos sem haver notas cadastradas');
 
 		if (this.isAFSelected) {
 			s.nota = s.mediaFinal ?? 0;
 
-			if (s.nota < s.media-0.05) {
+			if (s.nota < s.mediaMinimaAprovacao) {
 				s.af.precisa = 10 - s.nota;
 			} else {
 				s.aprovado = true;
@@ -177,17 +211,28 @@ export class CalculadoraComponent implements OnInit {
 			return;
 		}
 
-		const precisaN2 = this.arredondarNota(((s.media * 5) - 2 * s.mediaN1) / 3)!;
-		s.nota = (this.isQuartaProvaSelected) ? (2*precisaN2 - s.notas.p3 - s.notas.p4) : (precisaN2 - s.mediaN2!);
+		const precisaN2 = ((s.media * 5) - 2 * s.mediaN1) / 3;
+		if (this.notaUnicaN2) {
+			s.nota = s.calcularNotaProjetada('p3', s.mediaMinimaAprovacao) ?? 11;
+		} else if (s.repeteMaiorNota) {
+			s.nota = this.isQuartaProvaSelected
+				? s.calcularNotaProjetada('p4', s.mediaMinimaAprovacao) ?? 11
+				: precisaN2;
+		} else {
+			const mediaN2Arredondada = this.arredondarNota(precisaN2)!;
+			s.nota = this.isQuartaProvaSelected
+				? 2 * mediaN2Arredondada - s.notas.p3 - s.notas.p4
+				: mediaN2Arredondada - s.mediaN2!;
+		}
 
 		if (s.nota < 0.05) {
-			if (s.mediaFinal! >= s.media-0.05) s.aprovado = true;
+			if (this.notaUnicaN2 || s.repeteMaiorNota || s.mediaFinal! >= s.mediaMinimaAprovacao) s.aprovado = true;
 			this.result = this.resultado();
 			this.lastSnapshotStr = JSON.stringify(this.notaForm.getRawValue());
 			return;
 
 		} else if (s.nota > 10) {
-			s.calcularMediaSimulada(this.isQuartaProvaSelected, notaForm.terceiraNota as number, this.pointsArray.value);
+			s.calcularMediaSimulada(this.isQuartaProvaSelected);
 			if (this.arredondarNota(s.af.mediaMax)! >= s.media) s.nota = 10;
 		}
 
@@ -208,31 +253,28 @@ export class CalculadoraComponent implements OnInit {
 		return null;
 	}
 
-	updateValidators() {
-		const terceira = this.notaForm.controls.terceiraNota;
-		const quarta = this.notaForm.controls.quartaNota;
-		const media = this.notaForm.controls.mediaEsperada;
-
-		this.state.nota = null;
+	updateValidators(atualizarMedia = true) {
+		const { segundaNota, terceiraNota: terceira, quartaNota: quarta, mediaEsperada: media } = this.notaForm.controls;
+		const validadoresNota = [Validators.required, Validators.min(0), Validators.max(10)];
+		if (this.notaUnicaN1) segundaNota.disable({ emitEvent: false });
+		else segundaNota.enable({ emitEvent: false });
 
 		if (!this.isQuartaProvaSelected && !this.isAFSelected) {
 			terceira.clearValidators();
 			terceira.reset();
 			quarta.clearValidators();
 			quarta.reset();
-			media.setValue(this.medias[0], { emitEvent: false });
-
 		} else {
-			terceira.setValidators([Validators.required, Validators.min(0), Validators.max(10)]);
+			terceira.setValidators(validadoresNota);
+			quarta.setValidators(this.isAFSelected && !this.notaUnicaN2 ? validadoresNota : null);
+		}
+		if (this.notaUnicaN2) quarta.disable({ emitEvent: false });
+		else quarta.enable({ emitEvent: false });
 
-			if (this.isAFSelected) {
-				quarta.setValidators([Validators.required, Validators.min(0), Validators.max(10)]);
-				media.setValue(null, { emitEvent: false });
-			} else {
-				quarta.clearValidators();
-				quarta.reset();
-				media.setValue(this.medias[0], { emitEvent: false });
-			}
+		if (atualizarMedia) {
+			if (!this.isAFSelected && this.isQuartaProvaSelected) quarta.reset();
+			this.state.nota = null;
+			media.setValue(this.isAFSelected ? null : this.medias[0], { emitEvent: false });
 		}
 
 		terceira.updateValueAndValidity();

@@ -7,44 +7,57 @@
 			</h1>
 		</header>
 
-		<h2 class="text-xl mt-4 m-0">Notas da primeira etapa</h2>
-		<tui-textfield>
-			<label tuiLabel for="primeiraNota">Primeira nota</label>
-			<input tuiInputNumber formControlName="primeiraNota" placeholder="Digite a primeira nota" id="primeiraNota"/>
-		</tui-textfield>
-		<tui-error [error]="getErroTratado('primeiraNota')"/>
-
-		<tui-textfield>
-			<label tuiLabel for="segundaNota">Segunda nota</label>
-			<input tuiInputNumber formControlName="segundaNota" placeholder="Digite a segunda nota" id="segundaNota"/>
-		</tui-textfield>
-		<tui-error [error]="getErroTratado('segundaNota')"/>
-
-		<h2 class="text-xl mt-4 m-0">Cálculo esperado</h2>
-		<tui-radio-list formControlName="notaEsperada" [itemContent]="content" [items]="choices" />
-		<ng-template #content let-data>
+		<h2 id="regra-notas" class="text-xl mt-4 m-0">Regra de notas da disciplina</h2>
+		<tui-radio-list aria-labelledby="regra-notas" formControlName="regraNotas" [itemContent]="contentRegra" [items]="regrasNotas" />
+		<ng-template #contentRegra let-regra>
 			<span tuiTitle>
-				{{ data.name }}
-				<span tuiSubtitle>{{ data.description }}</span>
+				{{ regra }}
+				<span tuiSubtitle>{{ descricoesRegrasNotas.get(regra) }}</span>
 			</span>
 		</ng-template>
 
-		@if (isQuartaProvaSelected || isAFSelected) {
+		<h2 class="text-xl mt-4 m-0">Cálculo esperado</h2>
+		<tui-radio-list formControlName="notaEsperada" [itemContent]="content" [items]="notaUnicaN2 ? choicesNotaUnica : choices" />
+		<ng-template #content let-data>
+			<span tuiTitle>
+				{{ data.name }}
+				<span tuiSubtitle>{{ notaUnicaN2 && data.name === 'N2' ? 'Calcula quanto você precisa tirar na única prova da N2' : data.description }}</span>
+			</span>
+		</ng-template>
+
+		<h2 class="text-xl mt-4 m-0">Notas da primeira etapa</h2>
+		<tui-textfield>
+			<label tuiLabel for="primeiraNota">{{ notaUnicaN1 ? 'Nota da N1' : 'Primeira nota' }}</label>
+			<input tuiInputNumber formControlName="primeiraNota" [placeholder]="notaUnicaN1 ? 'Digite a nota da N1' : 'Digite a primeira nota'" id="primeiraNota"/>
+		</tui-textfield>
+		<tui-error [error]="getErroTratado('primeiraNota')"/>
+
+		@if (!notaUnicaN1) {
 			<tui-textfield>
-				<label tuiLabel for="terceiraNota">Terceira nota</label>
-				<input tuiInputNumber formControlName="terceiraNota" placeholder="Digite a terceira nota" id="terceiraNota"/>
+				<label tuiLabel for="segundaNota">Segunda nota</label>
+				<input tuiInputNumber formControlName="segundaNota" placeholder="Digite a segunda nota" id="segundaNota"/>
 			</tui-textfield>
-			<tui-error [error]="getErroTratado('terceiraNota')"/>
+			<tui-error [error]="getErroTratado('segundaNota')"/>
 		}
 
-		@if (isAFSelected) {
+		@if (isQuartaProvaSelected || isAFSelected) {
+			<h2 class="text-xl mt-4 m-0">Notas da segunda etapa</h2>
 			<tui-textfield>
-				<label tuiLabel for="quartaNota">Quarta nota</label>
-				<input tuiInputNumber formControlName="quartaNota" placeholder="Digite a quarta nota" id="quartaNota"/>
+				<label tuiLabel for="terceiraNota">{{ notaUnicaN2 ? 'Nota da N2' : 'Terceira nota' }}</label>
+				<input tuiInputNumber formControlName="terceiraNota" [placeholder]="notaUnicaN2 ? 'Digite a nota da N2' : 'Digite a terceira nota'" id="terceiraNota"/>
 			</tui-textfield>
-			<tui-error [error]="getErroTratado('quartaNota')"/>
+			<tui-error [error]="getErroTratado('terceiraNota')"/>
 
-		} @else {
+			@if (isAFSelected && !notaUnicaN2) {
+				<tui-textfield>
+					<label tuiLabel for="quartaNota">Quarta nota</label>
+					<input tuiInputNumber formControlName="quartaNota" placeholder="Digite a quarta nota" id="quartaNota"/>
+				</tui-textfield>
+				<tui-error [error]="getErroTratado('quartaNota')"/>
+			}
+		}
+
+		@if (!isAFSelected) {
 			<h2 class="text-xl mt-4 m-0">Média considerada</h2>
 			<tui-radio-list formControlName="mediaEsperada" [itemContent]="contentMedia" [items]="medias" />
 			<ng-template #contentMedia let-data>
@@ -56,11 +69,11 @@
 		}
 
 		<h2 class="text-xl mt-4 m-0">Bonificações</h2>
-		<div formArrayName="points" class="flex flex-col">
+		<div formArrayName="points" class="flex flex-col items-start">
 			@for (option of points; track option; let i = $index) {
-				<label>
+				<label class="cursor-pointer">
 					<input tuiCheckbox size="s" type="checkbox" [formControlName]="i"/>
-					{{ option }}
+					{{ rotuloBonificacao(i, notaForm.controls.regraNotas.value) }}
 				</label>
 			}
 		</div>
@@ -85,13 +98,14 @@
 
 				<div class="flex flex-col gap-1">
 					<p class="text-sm m-0"><b>Média considerada:</b> {{ state.media }}</p>
-					<p class="text-sm m-0"><b>Tipo de cálculo:</b> {{ provaLabel }}</p>
+					<p class="text-sm m-0"><b>Tipo de cálculo:</b> {{ calculoAplicado }}</p>
+					<p class="text-sm m-0"><b>Regra de notas:</b> {{ state.regraNotas }}</p>
 
-					@if (pointsArray.value.includes(true)) {
+					@if (state.pontosAplicados.includes(true)) {
 						<p class="text-sm m-0 font-bold">Bonificações aplicadas:</p>
 						<ul class="m-0">
-							@for (item of pointsArray.value; track $index) {
-								@if (item) { <li>{{ points[$index] }}</li> }
+							@for (item of state.pontosAplicados; track $index) {
+								@if (item) { <li>{{ rotuloBonificacao($index, state.regraNotas) }}</li> }
 							}
 						</ul>
 					}

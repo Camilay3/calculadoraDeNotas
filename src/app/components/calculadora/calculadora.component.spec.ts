@@ -34,6 +34,30 @@ describe('CalculadoraComponent', () => {
 		expect(sectionResult).not.toBeTruthy();
 	});
 
+	it('sinaliza alterações no formulário até recalcular ou voltar aos valores usados', () => {
+		const simulacao = fixture.nativeElement.querySelector('[data-testid="section-result"]') as HTMLElement;
+		const aviso = 'Alterações não aplicadas';
+		component.notaForm.patchValue({ primeiraNota: 6, segundaNota: 8, terceiraNota: 7 });
+		component.calcularNota();
+		fixture.detectChanges();
+		expect(simulacao.textContent).not.toContain(aviso);
+
+		component.notaForm.controls.regraNotas.setValue('Repetir a maior nota');
+		fixture.detectChanges();
+		expect(simulacao.textContent).toContain(aviso);
+
+		component.notaForm.controls.regraNotas.setValue('Média das duas notas');
+		fixture.detectChanges();
+		expect(simulacao.textContent).not.toContain(aviso);
+
+		component.notaForm.controls.primeiraNota.setValue(7);
+		fixture.detectChanges();
+		expect(simulacao.textContent).toContain(aviso);
+		component.calcularNota();
+		fixture.detectChanges();
+		expect(simulacao.textContent).not.toContain(aviso);
+	});
+
 	describe('getClassColor', () => {
 		it.each([
 			{ nota: -1, expected: 'text-neutral-500' },
@@ -147,6 +171,33 @@ describe('CalculadoraComponent', () => {
 		})
 
 		describe('calcularMediaSimulada', () => {
+			it('should require 10 on the fourth exam when the final average rounds up to 7', () => {
+				component.notaForm.patchValue({ primeiraNota: 5, segundaNota: 5, terceiraNota: 6.5 });
+				component.calcularNota();
+
+				expect(component.result).toEqual({ titulo: 'Você precisa de 10 na Quarta prova' });
+				expect(component.getState(component.state.aprovado)).toBeNull();
+			});
+
+			it.each([
+				{ primeiraNota: 5, segundaNota: 5, terceiraNota: 6.49, bonus: '0,01 na prova 3' },
+				{ primeiraNota: 5, segundaNota: 5, terceiraNota: 6, bonus: '0,5 na prova 3' },
+				{ primeiraNota: 2, segundaNota: 2, terceiraNota: 9.8, bonus: '1,05 na prova 1' },
+				{ primeiraNota: 3.7, segundaNota: 1, terceiraNota: 5, bonus: '7,55 na prova 2' },
+				{ primeiraNota: 0, segundaNota: 0, terceiraNota: 0, bonus: null },
+			])('should suggest the smallest feasible bonus for $primeiraNota, $segundaNota, $terceiraNota', ({ bonus, ...notas }) => {
+				component.notaForm.patchValue(notas);
+				component.calcularNota();
+				const detalhes = component.result?.detalhe?.join(' ') ?? '';
+
+				if (bonus) {
+					expect(detalhes).toContain(`bônus de pelo menos ${bonus}`);
+					expect(detalhes).toContain('Sem esse bônus, ao tirar 10');
+				} else {
+					expect(detalhes).not.toContain('bônus');
+				}
+			});
+
 			it('should call calcularMediaSimulada when nota > 10', () => {
 				jest.spyOn(component, 'isQuartaProvaSelected', 'get').mockReturnValue(true);
 
@@ -165,6 +216,7 @@ describe('CalculadoraComponent', () => {
 				expect(component.state.af.mediaMax).toBeCloseTo((aux + 30) / 5);
 				expect(component.state.af.mediaMin).toBeCloseTo(aux / 5);
 				expect(component.state.af.precisa).toBeCloseTo((15 - aux) / 3);
+				expect(component.result?.detalhe?.join(' ')).not.toContain('bônus');
 			});
 
 			it('should include N2 bonus when simulating AF for N2', () => {
@@ -257,7 +309,7 @@ describe('CalculadoraComponent', () => {
 
 		it.each([
 			{ terceiraNota: 9.95, response: 'Você precisa de 10 na Quarta prova' },
-			{ terceiraNota: 9.90, response: 'Você já está de AF.' },
+			{ terceiraNota: 9.90, response: 'Com as notas atuais, você vai para a AF.' },
 		])('should respect final average rounding for quarta prova $terceiraNota', ({ terceiraNota, response }) => {
 			component.notaForm.patchValue({ primeiraNota: 2.44, segundaNota: 2.44, terceiraNota, quartaNota: 0 });
 
@@ -275,6 +327,104 @@ describe('CalculadoraComponent', () => {
 			expect(component.state.af.mediaMax).toBe(3.9);
 			expect(component.state.af.max).toBe(6.1);
 			expect(component.result?.detalhe?.[0]).toContain('6.1');
+		});
+	});
+
+	describe('Repetir a maior nota', () => {
+		beforeEach(() => {
+			component.notaForm.controls.regraNotas.setValue('Repetir a maior nota');
+		});
+
+		it('aplica bonificações antes de repetir a maior nota de cada etapa na AF', () => {
+			component.notaForm.patchValue({ notaEsperada: component.choices[2] });
+			component.notaForm.patchValue({ primeiraNota: 6, segundaNota: 8, terceiraNota: 4, quartaNota: 6 });
+			component.pointsArray.setValue([true, false, false, true]);
+			component.calcularNota();
+
+			expect(component.state.notas).toEqual({ p1: 8, p2: 8, p3: 7, p4: 7 });
+			expect(component.state.mediaFinal).toBe(7.4);
+		});
+
+		it('calcula a meta da N2 a partir da maior nota da primeira etapa', () => {
+			component.notaForm.patchValue({ notaEsperada: component.choices[1], primeiraNota: 6, segundaNota: 8 });
+			component.calcularNota();
+
+			expect(component.state.mediaN1).toBe(8);
+			expect(component.state.nota).toBe(6.3);
+		});
+
+		it.each([
+			{ terceiraNota: 6.2, pontoNaMenor: false, precisa: 6.3 },
+			{ terceiraNota: 7, pontoNaMenor: false, precisa: 0 },
+			{ terceiraNota: 6, pontoNaMenor: true, precisa: 5.3 },
+		])('calcula a quarta prova com terceira nota $terceiraNota e bônus $pontoNaMenor', ({ terceiraNota, pontoNaMenor, precisa }) => {
+			component.notaForm.patchValue({ primeiraNota: 6, segundaNota: 8, terceiraNota });
+			component.pointsArray.at(1).setValue(pontoNaMenor);
+			component.calcularNota();
+
+			expect(component.state.nota).toBe(precisa);
+			expect(component.state.aprovado).toBe(precisa === 0);
+		});
+
+		it('simula a AF e o menor bônus com a regra ativa', () => {
+			component.notaForm.patchValue({ primeiraNota: 0, segundaNota: 1, terceiraNota: 2 });
+			component.calcularNota();
+
+			expect(component.state.af.mediaMin).toBe(1.6);
+			expect(component.state.af.mediaMax).toBe(6.4);
+			expect(component.state.af.precisa).toBe(4.4);
+			expect(component.result?.detalhe?.join(' ')).toContain('1,38 na prova 2');
+		});
+	});
+
+	describe('Nota única', () => {
+		it('troca Quarta prova por N2 e mantém a média escolhida', () => {
+			const { regraNotas, notaEsperada, mediaEsperada } = component.notaForm.controls;
+			mediaEsperada.setValue(component.medias[1]);
+			regraNotas.setValue('Uma nota por etapa');
+			fixture.detectChanges();
+
+			const modos: HTMLElement = fixture.nativeElement.querySelector('[formcontrolname="notaEsperada"]');
+			expect(modos.textContent).not.toContain('Quarta prova');
+			expect(notaEsperada.value?.name).toBe('N2');
+			expect(mediaEsperada.value).toBe(component.medias[1]);
+			expect(fixture.nativeElement.querySelector('#segundaNota')).toBeNull();
+			expect(fixture.nativeElement.querySelector('#terceiraNota')).toBeNull();
+		});
+
+		it.each([
+			{ regra: 'Uma nota por etapa' as const, n1: 10 },
+			{ regra: 'Uma nota só na N2' as const, n1: 7.5 },
+		])('calcula a AF com $regra e aplica os bônus até o teto da nota', ({ regra, n1 }) => {
+			component.notaForm.patchValue({ regraNotas: regra, notaEsperada: component.choices[2] });
+			component.notaForm.patchValue({ primeiraNota: 9, segundaNota: 6, terceiraNota: 7, quartaNota: 0 });
+			component.pointsArray.setValue([regra === 'Uma nota por etapa', true, regra === 'Uma nota por etapa', true]);
+			fixture.detectChanges();
+			component.calcularNota();
+
+			expect(component.notaForm.valid).toBe(true);
+			expect(fixture.nativeElement.querySelector('#quartaNota')).toBeNull();
+			expect(fixture.nativeElement.querySelector('form').textContent).toContain('Um ponto na nota da N2');
+			expect(component.state.mediaN1).toBe(n1);
+			expect(component.state.mediaN2).toBe(9);
+		});
+
+		it('prevê a nota da N2 com os dois bônus', () => {
+			component.notaForm.patchValue({ regraNotas: 'Uma nota por etapa', primeiraNota: 8 });
+			component.pointsArray.setValue([false, true, false, true]);
+			component.calcularNota();
+
+			expect(component.result?.titulo).toBe('Você precisa de 4.3 na N2');
+		});
+
+		it('simula a AF quando os bônus na N2 ainda não permitem passar direto', () => {
+			component.notaForm.patchValue({ regraNotas: 'Uma nota por etapa', primeiraNota: 1 });
+			component.pointsArray.setValue([false, true, false, true]);
+			component.calcularNota();
+
+			expect(component.state.af.mediaMin).toBe(1.6);
+			expect(component.state.af.mediaMax).toBe(6.4);
+			expect(component.state.af.precisa).toBe(2.4);
 		});
 	});
 
